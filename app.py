@@ -1,0 +1,55 @@
+import logging
+import streamlit as st
+from core import VoiceBot
+
+st.set_page_config(page_title='Голосовой чат-бот')
+st.title('Голосовой чат-бот')
+st.caption('Whisper tiny → текст → Qwen2.5-0.5B-Instruct. Модели работают на сервере, без обучения.')
+st.info('Первый запрос скачивает модели и может занять несколько минут. Не отправляйте конфиденциальные данные. Ответы модели могут содержать ошибки.')
+
+@st.cache_resource
+def get_bot():
+    return VoiceBot()
+
+if 'history' not in st.session_state:
+    st.session_state.history = []
+if 'question' not in st.session_state:
+    st.session_state.question = ''
+
+if st.sidebar.button('Очистить диалог'):
+    st.session_state.history = []
+    st.session_state.question = ''
+    st.rerun()
+
+for message in st.session_state.history:
+    with st.chat_message(message['role']):
+        st.write(message['content'])
+
+audio = st.file_uploader('Загрузите вопрос в аудиофайле (до 20 МБ)', type=['wav', 'mp3', 'ogg', 'm4a', 'flac', 'webm'])
+if audio is not None:
+    st.audio(audio)
+    if st.button('Распознать речь'):
+        try:
+            with st.spinner('Распознавание речи...'):
+                st.session_state.question = get_bot().transcribe(audio.getvalue(), audio.name)
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception:
+            logging.exception('ASR failed')
+            st.error('Не удалось обработать запись. Проверьте формат и доступность моделей.')
+
+with st.form('question_form'):
+    question = st.text_area('Проверьте расшифровку или введите вопрос', key='question', max_chars=2000)
+    submit = st.form_submit_button('Отправить чат-боту')
+if submit:
+    try:
+        with st.spinner('Формирование ответа...'):
+            answer = get_bot().answer(question, st.session_state.history)
+        st.session_state.history.extend([{'role': 'user', 'content': question.strip()}, {'role': 'assistant', 'content': answer}])
+        st.session_state.history = st.session_state.history[-20:]
+        st.rerun()
+    except ValueError as exc:
+        st.error(str(exc))
+    except Exception:
+        logging.exception('Generation failed')
+        st.error('Ошибка загрузки модели или генерации. Проверьте память сервера и подключение к Hugging Face.')
