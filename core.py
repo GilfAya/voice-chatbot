@@ -1,4 +1,6 @@
 import json
+import logging
+import re
 import os
 import subprocess
 import sys
@@ -9,6 +11,16 @@ from threading import Lock
 MAX_AUDIO_BYTES = 20 * 1024 * 1024
 MAX_TEXT = 2000
 _WORKER_LOCK = Lock()
+_LOG = logging.getLogger(__name__)
+
+
+def log_worker_error(task, code, stderr):
+    details = stderr or '(stderr empty)'
+    if isinstance(details, bytes):
+        details = details.decode('utf-8', errors='replace')
+    details = re.sub(r'hf_[A-Za-z0-9]+', '[REDACTED]', details)
+    details = re.sub(r'(?i)(authorization: bearer |token=)[^\s&]+', r'\1[REDACTED]', details)
+    _LOG.error('Model worker failed: task=%s exit=%s\n%s', task, code, details[-8000:])
 
 
 def validate_audio(data, name):
@@ -35,14 +47,18 @@ class VoiceBot:
                 capture_output=True, timeout=300, env=env, check=False,
             )
         except subprocess.TimeoutExpired as exc:
+            log_worker_error(payload.get('task', 'unknown'), 'timeout', exc.stderr)
             raise ValueError('Обработка заняла больше 5 минут. Попробуйте короткий запрос.') from exc
         if result.returncode:
+            log_worker_error(payload.get('task', 'unknown'), result.returncode, getattr(result, 'stderr', ''))
             raise RuntimeError('Процесс модели завершился с ошибкой. Проверьте память и журнал облака.')
         try:
             response = json.loads(result.stdout)
         except json.JSONDecodeError as exc:
+            log_worker_error(payload.get('task', 'unknown'), 'invalid-json', getattr(result, 'stderr', ''))
             raise RuntimeError('Некорректный ответ процесса модели') from exc
         if not response.get('ok'):
+            log_worker_error(payload.get('task', 'unknown'), response.get('stage', 'validation'), getattr(result, 'stderr', ''))
             raise ValueError(response.get('error', 'Ошибка обработки'))
         return response['text']
 
