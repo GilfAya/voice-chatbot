@@ -25,13 +25,21 @@ for message in st.session_state.history:
     with st.chat_message(message['role']):
         st.write(message['content'])
 
-audio = st.file_uploader('Загрузите вопрос в аудиофайле (до 20 МБ)', type=['wav', 'mp3', 'ogg', 'm4a', 'flac', 'webm'])
+source = st.radio('Источник аудио', ['Микрофон', 'Аудиофайл'], horizontal=True)
+if source == 'Микрофон':
+    st.caption('Разрешите браузеру доступ к микрофону, начните запись и остановите её после вопроса. Для первой проверки достаточно 5–15 секунд.')
+    audio = st.audio_input('Запишите вопрос', key='microphone')
+    audio_name = 'microphone.wav'
+else:
+    audio = st.file_uploader('Загрузите вопрос в аудиофайле (до 20 МБ)', type=['wav', 'mp3', 'ogg', 'm4a', 'flac', 'webm'])
+    audio_name = audio.name if audio is not None else ''
+
 if audio is not None:
     st.audio(audio)
     if st.button('Распознать речь'):
         try:
             with st.spinner('Распознавание речи...'):
-                st.session_state.question = get_bot().transcribe(audio.getvalue(), audio.name)
+                st.session_state.question = get_bot().transcribe(audio.getvalue(), audio_name)
         except ValueError as exc:
             st.error(str(exc))
         except Exception:
