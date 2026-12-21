@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 
 _STAGE = 'startup'
@@ -17,6 +18,16 @@ _STAGE_ERRORS = {
 
 class UserInputError(ValueError):
     pass
+
+
+ALLOWED_WHISPER_MODELS = ('tiny', 'base', 'small')
+
+
+def asr_settings():
+    model = os.environ.get('WHISPER_MODEL', 'small')
+    if model not in ALLOWED_WHISPER_MODELS:
+        model = 'small'
+    return {'model': model, 'language': 'ru', 'beam_size': 5}
 
 
 def transcribe(path):
@@ -48,9 +59,11 @@ def transcribe(path):
     audio = np.concatenate(parts).astype(np.float32) / 32768.0
     del parts
     _STAGE = 'asr_load'
-    model = WhisperModel('tiny', device='cpu', compute_type='int8', cpu_threads=2, num_workers=1)
+    settings = asr_settings()
+    threads = max(2, min(4, os.cpu_count() or 2))
+    model = WhisperModel(settings['model'], device='cpu', compute_type='int8', cpu_threads=threads, num_workers=1)
     _STAGE = 'asr_inference'
-    segments, _ = model.transcribe(audio, beam_size=1, condition_on_previous_text=False)
+    segments, _ = model.transcribe(audio, language=settings['language'], beam_size=settings['beam_size'], condition_on_previous_text=False)
     text = ' '.join(segment.text.strip() for segment in segments).strip()
     if not text:
         raise UserInputError('Речь не обнаружена.')
