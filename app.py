@@ -16,14 +16,14 @@ if 'history' not in st.session_state:
 if 'question' not in st.session_state:
     st.session_state.question = ''
 
-if st.sidebar.button('Очистить диалог'):
-    st.session_state.history = []
-    st.session_state.question = ''
-    st.rerun()
-
 for message in st.session_state.history:
     with st.chat_message(message['role']):
         st.write(message['content'])
+
+if st.session_state.history and st.button('Очистить диалог'):
+    st.session_state.history = []
+    st.session_state.question = ''
+    st.rerun()
 
 source = st.radio('Источник аудио', ['Микрофон', 'Аудиофайл'], horizontal=True)
 if source == 'Микрофон':
