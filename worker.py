@@ -13,6 +13,7 @@ _STAGE_ERRORS = {
     'llm_download': 'Не удалось скачать веса чат-бота с Hugging Face.',
     'llm_load': 'Не удалось открыть GGUF-модель чат-бота.',
     'llm_inference': 'Не удалось сформировать ответ чат-бота.',
+    'api_request': 'Ошибка обращения к внешнему API.',
 }
 
 
@@ -85,8 +86,56 @@ def transcribe(path):
     return text
 
 
+SYSTEM_PROMPT = 'Ты полезный помощник. Отвечай кратко на языке пользователя. Если не знаешь ответ, скажи об этом.'
+
+
+def api_settings():
+    key = os.environ.get('LLM_API_KEY', '').strip()
+    if not key:
+        return None
+    url = os.environ.get('LLM_API_URL', '').strip().rstrip('/')
+    model = os.environ.get('LLM_API_MODEL', '').strip()
+    if not url.startswith('https://') or not model:
+        raise UserInputError('Для внешнего API задайте LLM_API_URL (https://...) и LLM_API_MODEL.')
+    return {'key': key, 'url': url + '/chat/completions', 'model': model}
+
+
+def answer_api(settings, text, history):
+    import urllib.error
+    import urllib.request
+    messages = [{'role': 'system', 'content': SYSTEM_PROMPT}] + history + [{'role': 'user', 'content': text}]
+    body = json.dumps({'model': settings['model'], 'messages': messages, 'max_tokens': 512, 'temperature': 0.3}).encode('utf-8')
+    request = urllib.request.Request(settings['url'], data=body, method='POST', headers={
+        'Content-Type': 'application/json', 'Authorization': 'Bearer ' + settings['key']})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = json.loads(response.read().decode('utf-8'))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise UserInputError('API отклонил ключ. Проверьте LLM_API_KEY.') from None
+        if exc.code == 429:
+            raise UserInputError('Лимит запросов к API исчерпан. Повторите позже.') from None
+        raise UserInputError('API вернул ошибку ' + str(exc.code) + '. Проверьте LLM_API_URL и LLM_API_MODEL.') from None
+    except (urllib.error.URLError, TimeoutError):
+        raise UserInputError('Не удалось связаться с API. Проверьте подключение и LLM_API_URL.') from None
+    except ValueError:
+        raise UserInputError('API вернул неожиданный ответ.') from None
+    try:
+        content = data['choices'][0]['message']['content']
+    except (KeyError, IndexError, TypeError):
+        raise UserInputError('API вернул неожиданный ответ.') from None
+    content = (content or '').strip()
+    if not content:
+        raise UserInputError('API вернул пустой ответ.')
+    return content
+
+
 def answer(text, history):
     global _STAGE
+    api = api_settings()
+    if api:
+        _STAGE = 'api_request'
+        return answer_api(api, text, history)
     _STAGE = 'llm_import'
     from huggingface_hub import hf_hub_download
     from llama_cpp import Llama
@@ -99,7 +148,7 @@ def answer(text, history):
                   n_threads=threads, n_gpu_layers=0, use_mmap=True, use_mlock=False,
                   chat_format='chatml', verbose=False)
     _STAGE = 'llm_inference'
-    system = {'role': 'system', 'content': 'Ты полезный помощник. Отвечай кратко на языке пользователя. Если не знаешь ответ, скажи об этом.'}
+    system = {'role': 'system', 'content': SYSTEM_PROMPT}
     messages = [system] + history + [{'role': 'user', 'content': text}]
     def prompt(items):
         return ''.join('<|im_start|>' + item['role'] + '\n' + item['content'] + '<|im_end|>\n' for item in items) + '<|im_start|>assistant\n'
