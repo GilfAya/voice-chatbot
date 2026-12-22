@@ -30,6 +30,21 @@ def asr_settings():
     return {'model': model, 'language': 'ru', 'beam_size': 5}
 
 
+LLM_MODELS = {
+    '0.5b': ('Qwen/Qwen2.5-0.5B-Instruct-GGUF', 'qwen2.5-0.5b-instruct-q4_k_m.gguf'),
+    '1.5b': ('Qwen/Qwen2.5-1.5B-Instruct-GGUF', 'qwen2.5-1.5b-instruct-q4_k_m.gguf'),
+    '3b': ('Qwen/Qwen2.5-3B-Instruct-GGUF', 'qwen2.5-3b-instruct-q4_k_m.gguf'),
+}
+
+
+def llm_settings():
+    key = os.environ.get('LLM_MODEL', '3b').lower()
+    if key not in LLM_MODELS:
+        key = '3b'
+    repo_id, filename = LLM_MODELS[key]
+    return {'key': key, 'repo_id': repo_id, 'filename': filename, 'n_ctx': 2048, 'max_tokens': 256}
+
+
 def transcribe(path):
     global _STAGE
     _STAGE = 'asr_import'
@@ -76,13 +91,12 @@ def answer(text, history):
     from huggingface_hub import hf_hub_download
     from llama_cpp import Llama
     _STAGE = 'llm_download'
-    path = hf_hub_download(
-        repo_id='Qwen/Qwen2.5-0.5B-Instruct-GGUF',
-        filename='qwen2.5-0.5b-instruct-q4_k_m.gguf',
-    )
+    settings = llm_settings()
+    path = hf_hub_download(repo_id=settings['repo_id'], filename=settings['filename'])
     _STAGE = 'llm_load'
-    model = Llama(model_path=path, n_ctx=1024, n_batch=64, n_ubatch=32,
-                  n_threads=2, n_gpu_layers=0, use_mmap=True, use_mlock=False,
+    threads = max(2, min(8, os.cpu_count() or 2))
+    model = Llama(model_path=path, n_ctx=settings['n_ctx'], n_batch=64, n_ubatch=32,
+                  n_threads=threads, n_gpu_layers=0, use_mmap=True, use_mlock=False,
                   chat_format='chatml', verbose=False)
     _STAGE = 'llm_inference'
     system = {'role': 'system', 'content': 'Ты полезный помощник. Отвечай кратко на языке пользователя. Если не знаешь ответ, скажи об этом.'}
@@ -95,7 +109,7 @@ def answer(text, history):
                 messages = [system, messages[-1]]
             else:
                 raise UserInputError('Вопрос слишком длинный для экономного режима. Сократите его.')
-        result = model.create_completion(prompt=prompt(messages), max_tokens=128,
+        result = model.create_completion(prompt=prompt(messages), max_tokens=settings['max_tokens'],
                                          temperature=0, stop=['<|im_end|>', '<|im_start|>'])
         return result['choices'][0]['text'].strip()
     finally:

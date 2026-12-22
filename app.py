@@ -4,7 +4,7 @@ from core import VoiceBot
 
 st.set_page_config(page_title='Голосовой чат-бот')
 st.title('Голосовой чат-бот')
-st.caption('Whisper small (русский) → текст → Qwen2.5-0.5B-Instruct. Модели работают на сервере, без обучения.')
+st.caption('Whisper small (русский) → текст → Qwen2.5-3B-Instruct. Модели работают на сервере, без обучения.')
 st.info('Первый запрос скачивает модели и может занять несколько минут. Не отправляйте конфиденциальные данные. Ответы модели могут содержать ошибки.')
 
 @st.cache_resource
